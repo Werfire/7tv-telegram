@@ -1,0 +1,18 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      TOKEN: ${TOKEN:?}
+      PUBLIC_URL: ${PUBLIC_URL:?}
+      LISTEN_ADDR: ":8080"
+      ADMIN_SECRET: ${ADMIN_SECRET:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - bot-data:/data
+
+# Keeps stats and settings between deployments.
+volumes:
+  bot-data:

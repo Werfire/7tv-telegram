@@ -6,17 +6,22 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/Sadzeih/bttv-telegram/pkg/emote"
 	"github.com/Sadzeih/bttv-telegram/pkg/seventv"
+	"github.com/Sadzeih/bttv-telegram/pkg/stats"
 	tb "gopkg.in/tucnak/telebot.v2"
 )
+
+const minSecretLength = 16
 
 func main() {
 	b, err := tb.NewBot(tb.Settings{
 		Token: os.Getenv("TOKEN"),
 		Poller: &tb.Webhook{
 			Listen: os.Getenv("LISTEN_ADDR"),
+			// Telegram keeps the previous list unless one is given.
+			AllowedUpdates: []string{"message", "inline_query", "chosen_inline_result", "callback_query"},
 			Endpoint: &tb.WebhookEndpoint{
 				PublicURL: os.Getenv("PUBLIC_URL"),
 			},
@@ -27,7 +32,40 @@ func main() {
 		log.Fatal(err)
 	}
 
+	var t *tracker
+	if secret := strings.TrimSpace(os.Getenv("ADMIN_SECRET")); secret != "" {
+		if len(secret) < minSecretLength {
+			log.Fatalf("ADMIN_SECRET must have at least %d characters, so that it can't be guessed", minSecretLength)
+		}
+		dbPath := os.Getenv("DB_PATH")
+		if dbPath == "" {
+			dbPath = "stats.db"
+		}
+		store, err := stats.Open(dbPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer store.Close()
+
+		notify := newNotifier(b)
+		if err := registerAdmin(b, store, secret, notify); err != nil {
+			log.Fatal(err)
+		}
+		t = newTracker(store, notify)
+	}
+
+	registerInline(b, t)
+	b.Start()
+}
+
+// registerInline adds handlers for inline mode.
+func registerInline(b *tb.Bot, t *tracker) {
+	b.Handle(tb.OnChosenInlineResult, t.sent)
+
 	b.Handle(tb.OnQuery, func(q *tb.Query) {
+		start := time.Now()
+		t.seen(q.From)
+
 		if q.Text == "" {
 			return
 		}
@@ -40,48 +78,9 @@ func main() {
 			}
 		}
 
-		text := q.Text
-		maxResults := seventv.PageSize
-		countSet := false
-
-		// Parse optional leading count: "5 pepe" → maxResults=5, text="pepe".
-		if parts := strings.SplitN(text, " ", 2); len(parts) == 2 {
-			if n, parseErr := strconv.Atoi(parts[0]); parseErr == nil && n > 0 {
-				maxResults = n
-				text = parts[1]
-				countSet = true
-			}
-		}
-
-		// Parse optional channel prefix: "@xqc pepe" → channel="xqc", text="pepe".
-		channel := ""
-		if strings.HasPrefix(text, "@") {
-			parts := strings.SplitN(text, " ", 2)
-			channel = parts[0][1:]
-			if len(parts) == 2 {
-				text = parts[1]
-			} else {
-				text = ""
-			}
-		}
-
-		// Parse * prefix: show emote name as title in results (ignored for exact search).
-		showNames := false
-		if strings.HasPrefix(text, "*") {
-			showNames = true
-			text = text[1:]
-		}
-
-		// Exact case-sensitive search: "pepe"
-		exact := len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"'
-		if exact {
-			text = text[1 : len(text)-1]
-		}
-		// Exact case-insensitive search: 'pepe'
-		exactCI := !exact && len(text) >= 2 && text[0] == '\'' && text[len(text)-1] == '\''
-		if exactCI {
-			text = text[1 : len(text)-1]
-		}
+		sq := parseQuery(q.Text)
+		text, channel, exact, exactCI, showNames, maxResults, countSet :=
+			sq.text, sq.channel, sq.exact, sq.exactCI, sq.showNames, sq.maxResults, sq.countSet
 
 		// Global search requires a non-empty query.
 		if text == "" && channel == "" {
@@ -94,12 +93,19 @@ func main() {
 		// For global search, convert byte offset to 1-based page number.
 		page := pageOffset/seventv.PageSize + 1
 
-		var emotes []emote.Emote
-		emotes, err = getEmotes(text, channel, exact, exactCI, page)
+		emotes, err := getEmotes(text, channel, exact, exactCI, page)
+
+		if pageOffset == 0 {
+			found := len(emotes)
+			if err != nil {
+				found = -1
+			}
+			t.searched(q.From, start, q.Text, sq, found)
+		}
 
 		// On subsequent pages, silently stop on error or exhaustion.
 		if pageOffset > 0 && (err != nil || len(emotes) == 0) {
-			b.Answer(q, &tb.QueryResponse{CacheTime: 0})
+			answer(b, q, &tb.QueryResponse{})
 			return
 		}
 
@@ -119,7 +125,7 @@ func main() {
 				}
 			}
 			article.SetResultID("1")
-			if answerErr := b.Answer(q, &tb.QueryResponse{Results: tb.Results{article}, CacheTime: 0}); answerErr != nil {
+			if answerErr := answer(b, q, &tb.QueryResponse{Results: tb.Results{article}}); answerErr != nil {
 				log.Println(answerErr)
 			}
 			return
@@ -132,16 +138,16 @@ func main() {
 		} else if channel != "" {
 			// Channel: paginate in-memory slice, capped at maxResults when countSet.
 			total := len(emotes)
-			start := pageOffset
-			if start >= total || (countSet && start >= maxResults) {
-				b.Answer(q, &tb.QueryResponse{CacheTime: 0})
+			first := pageOffset
+			if first >= total || (countSet && first >= maxResults) {
+				answer(b, q, &tb.QueryResponse{})
 				return
 			}
-			end := int(math.Min(float64(start+seventv.PageSize), float64(total)))
+			end := int(math.Min(float64(first+seventv.PageSize), float64(total)))
 			if countSet && end > maxResults {
 				end = maxResults
 			}
-			emotes = emotes[start:end]
+			emotes = emotes[first:end]
 			if end < total && (!countSet || end < maxResults) {
 				nextOffset = strconv.Itoa(end)
 			}
@@ -155,6 +161,7 @@ func main() {
 			}
 		}
 
+		resultIDs := t.resultIDs(pageOffset, emotes)
 		results := make(tb.Results, len(emotes))
 		for i, e := range emotes {
 			var result tb.Result
@@ -191,18 +198,26 @@ func main() {
 			if result == nil {
 				continue
 			}
-			result.SetResultID(strconv.Itoa(pageOffset + i + 1))
+			result.SetResultID(resultIDs[i])
 			results[i] = result
 		}
 
-		if answerErr := b.Answer(q, &tb.QueryResponse{
+		if answerErr := answer(b, q, &tb.QueryResponse{
 			Results:    results,
 			NextOffset: nextOffset,
-			CacheTime:  0,
 		}); answerErr != nil {
 			log.Println(answerErr)
 		}
 	})
+}
 
-	b.Start()
+// answer is like b.Answer, but forbids Telegram to cache the results, so that every
+// query reaches the bot. telebot omits a zero cache_time, which Telegram takes as 5 minutes.
+func answer(b *tb.Bot, q *tb.Query, resp *tb.QueryResponse) error {
+	resp.QueryID = q.ID
+	_, err := b.Raw("answerInlineQuery", struct {
+		*tb.QueryResponse
+		CacheTime int `json:"cache_time"`
+	}{QueryResponse: resp})
+	return err
 }
