@@ -48,6 +48,7 @@ const filterHelp = `<b>Filters</b> for /stats, /searches and /sent, in any combi
 <code>today</code> <code>yesterday</code> <code>24h</code> <code>7d</code>
 <code>2026-01-31</code> <code>2026-01-01..2026-01-31</code>
 <code>channel:xqc</code> <code>text:pepe</code>
+<code>-@username</code> <code>-123456</code> <code>-channel:xqc</code> to exclude, any number of them
 <code>exact</code> <code>exactci</code> <code>fuzzy</code> <code>caption</code>
 <code>page:2</code> (lists only)
 
@@ -168,7 +169,7 @@ func registerAdmin(b *tb.Bot, store *stats.Store, secret string, notify notifier
 		view := v.value
 		handle(view, func(_ int64, args string) (reply, error) { return a.panel(view, args) })
 	}
-	for _, action := range []string{actionView, actionSet, actionPick, actionClear, actionRefresh} {
+	for _, action := range []string{actionView, actionSet, actionPick, actionExclude, actionClear, actionRefresh} {
 		action := action
 		handleButton(action, func(userID int64, messageID int, data string) (reply, error) {
 			return a.press(userID, messageID, action, data)
@@ -340,11 +341,11 @@ func (a admin) list(kind, title string, label func(stats.Event) string, f stats.
 }
 
 func (a admin) users(_ int64, args string) (reply, error) {
-	f, page, err := stats.ParseFilter(args, a.now())
+	_, page, err := stats.ParseFilter(args, a.now())
 	if err != nil {
 		return reply{}, err
 	}
-	if f != (stats.Filter{}) {
+	if setArg(strings.ToLower(args), argPage, "") != "" {
 		return reply{}, fmt.Errorf("only page:N works here, use /stats to filter")
 	}
 	users, total, err := a.store.Users(listSize, (page-1)*listSize)

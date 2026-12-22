@@ -19,7 +19,7 @@ const (
 	viewSent     = "sent"
 )
 
-// Kinds of filters. At most one of each is applied at a time.
+// Kinds of filters. Only exclusions can be applied several at a time.
 const (
 	argPeriod  = "period"
 	argMode    = "mode"
@@ -28,6 +28,9 @@ const (
 	argChannel = "channel"
 	argText    = "text"
 	argPage    = "page"
+
+	argNotUser    = "notuser"
+	argNotChannel = "notchannel"
 )
 
 // Button actions.
@@ -35,6 +38,7 @@ const (
 	actionView    = "view"    // data is a view
 	actionSet     = "set"     // data is a kind of filter and its new value, if any
 	actionPick    = "pick"    // data is a kind of filter to choose a value for
+	actionExclude = "exclude" // data is an exclusion to add or remove
 	actionClear   = "clear"   // removes all filters
 	actionRefresh = "refresh" // also leaves the picker
 	actionToggle  = "toggle"  // data is a setting, not used in panels
@@ -62,7 +66,13 @@ func argKind(arg string) string {
 			return kind
 		}
 	}
-	if _, err := strconv.ParseInt(arg, 10, 64); err == nil || strings.HasPrefix(arg, "@") {
+	if strings.HasPrefix(arg, "-"+argChannel+":") {
+		return argNotChannel
+	}
+	if id, err := strconv.ParseInt(arg, 10, 64); err == nil || strings.HasPrefix(strings.TrimPrefix(arg, "-"), "@") {
+		if id < 0 || arg[0] == '-' {
+			return argNotUser
+		}
 		return argUser
 	}
 	return argPeriod
@@ -70,13 +80,11 @@ func argKind(arg string) string {
 
 // getArg returns the filter of a kind, or an empty string if there is none.
 func getArg(args, kind string) string {
-	found := ""
-	for _, arg := range strings.Fields(args) {
-		if argKind(arg) == kind {
-			found = arg // the last one wins, like in stats.ParseFilter
-		}
+	found := getArgs(args, kind)
+	if len(found) == 0 {
+		return ""
 	}
-	return found
+	return found[len(found)-1] // the last one wins, like in stats.ParseFilter
 }
 
 // setArg replaces the filter of a kind, or removes it if the value is empty.
@@ -89,6 +97,40 @@ func setArg(args, kind, value string) string {
 	}
 	if value != "" {
 		kept = append(kept, value)
+	}
+	return strings.Join(kept, " ")
+}
+
+// getArgs returns all filters of a kind.
+func getArgs(args, kind string) []string {
+	var found []string
+	for _, arg := range strings.Fields(args) {
+		if argKind(arg) == kind {
+			found = append(found, arg)
+		}
+	}
+	return found
+}
+
+func hasArg(args, value string) bool {
+	for _, arg := range strings.Fields(args) {
+		if arg == value {
+			return true
+		}
+	}
+	return false
+}
+
+// toggleArg removes the filter if it's there and adds it otherwise.
+func toggleArg(args, value string) string {
+	if !hasArg(args, value) {
+		return strings.TrimSpace(args + " " + value)
+	}
+	var kept []string
+	for _, arg := range strings.Fields(args) {
+		if arg != value {
+			kept = append(kept, arg)
+		}
 	}
 	return strings.Join(kept, " ")
 }
@@ -106,6 +148,13 @@ func mark(label string, active bool) string {
 		return "✅ " + label
 	}
 	return label
+}
+
+func excludeLabel(what string, n int) string {
+	if n == 0 {
+		return "🚫 Exclude " + what
+	}
+	return fmt.Sprintf("🚫 Excluded %s: %d", what, n)
 }
 
 // panelButtons returns the main buttons of a panel.
@@ -137,6 +186,9 @@ func panelButtons(view, args string, page, pages int) *tb.ReplyMarkup {
 		button(actionPick, "👤 "+truncate(user, 20), argUser),
 		button(actionPick, "📺 "+truncate(channel, 20), argChannel),
 		setButton(argCaption, mark("Caption", caption == ""), caption),
+	}, {
+		button(actionPick, excludeLabel("users", len(getArgs(args, argNotUser))), argNotUser),
+		button(actionPick, excludeLabel("channels", len(getArgs(args, argNotChannel))), argNotChannel),
 	}}
 
 	var paging []tb.InlineButton
@@ -157,10 +209,24 @@ func panelButtons(view, args string, page, pages int) *tb.ReplyMarkup {
 	return &tb.ReplyMarkup{InlineKeyboard: append(rows, last)}
 }
 
-// pickerButtons returns buttons to choose one of the top users or channels
+// pickerButtons returns buttons to choose or exclude some of the top users or channels
 // among those that match the other filters.
 func (a admin) pickerButtons(kind, args string) (*tb.ReplyMarkup, error) {
-	f, _, err := stats.ParseFilter(setArg(args, kind, ""), a.now())
+	excluding := kind == argNotUser || kind == argNotChannel
+	users := kind == argUser || kind == argNotUser
+	if !users && kind != argChannel && kind != argNotChannel {
+		return nil, fmt.Errorf("can't choose %q", kind)
+	}
+
+	// Ignore the filter that is being chosen. When excluding, also ignore the chosen
+	// user or channel, as nobody else would be listed.
+	others := setArg(args, kind, "")
+	if kind == argNotUser {
+		others = setArg(others, argUser, "")
+	} else if kind == argNotChannel {
+		others = setArg(others, argChannel, "")
+	}
+	f, _, err := stats.ParseFilter(others, a.now())
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +236,7 @@ func (a admin) pickerButtons(kind, args string) (*tb.ReplyMarkup, error) {
 	}
 
 	var options []option
-	switch kind {
-	case argUser:
-		options = append(options, option{"All users", ""})
+	if users {
 		for _, u := range s.TopUsers {
 			id := strconv.FormatInt(u.ID, 10)
 			if u.Username != "" {
@@ -183,26 +247,46 @@ func (a admin) pickerButtons(kind, args string) (*tb.ReplyMarkup, error) {
 				options = append(options, option{id, id})
 			}
 		}
-	case argChannel:
-		options = append(options, option{"All channels", ""})
+	} else {
 		for _, c := range s.TopChannels {
 			// Anything can be typed as a channel, but real names are short.
 			if len(c.Name) <= 40 && len(strings.Fields(c.Name)) == 1 {
 				options = append(options, option{c.Name, argChannel + ":" + c.Name})
 			}
 		}
-	default:
-		return nil, fmt.Errorf("can't choose %q", kind)
 	}
 
-	var rows [][]tb.InlineButton
+	first, action, prefix := "All channels", actionSet, kind+" "
+	if users {
+		first = "All users"
+	}
+	if excluding {
+		first, action, prefix = "Exclude none", actionExclude, "-"
+		// Exclusions can be removed even if they are not at the top.
+		listed := make(map[string]bool)
+		for _, o := range options {
+			listed["-"+o.value] = true
+		}
+		for _, arg := range getArgs(args, kind) {
+			value := arg[1:]
+			if !listed[arg] && len(value) <= 50 {
+				options = append(options, option{strings.TrimPrefix(value, argChannel+":"), value})
+			}
+		}
+	}
+
+	rows := [][]tb.InlineButton{{setButton(kind, mark(first, getArg(args, kind) == ""), "")}}
 	for i, o := range options {
-		b := setButton(kind, mark(o.label, o.value == getArg(args, kind)), o.value)
-		// "All" gets its own row, the rest go in pairs.
-		if i < 2 || i%2 == 1 {
+		if i%2 == 0 {
 			rows = append(rows, nil)
 		}
-		rows[len(rows)-1] = append(rows[len(rows)-1], b)
+		label := o.label
+		if excluding && hasArg(args, "-"+o.value) {
+			label = "🚫 " + o.label
+		} else if !excluding {
+			label = mark(o.label, hasArg(args, o.value))
+		}
+		rows[len(rows)-1] = append(rows[len(rows)-1], button(action, label, prefix+o.value))
 	}
 	rows = append(rows, []tb.InlineButton{button(actionRefresh, "⬅️ Back", "")})
 	return &tb.ReplyMarkup{InlineKeyboard: rows}, nil
@@ -253,6 +337,8 @@ func (a admin) press(userID int64, messageID int, action, data string) (reply, e
 			args = setArg(args, argPage, "")
 		}
 		args = setArg(args, kind, value)
+	case actionExclude:
+		args = toggleArg(setArg(args, argPage, ""), data)
 	case actionClear:
 		args = ""
 	}
@@ -260,6 +346,9 @@ func (a admin) press(userID int64, messageID int, action, data string) (reply, e
 	r, err := a.panel(view, args)
 	if err == nil && action == actionPick {
 		r.buttons, err = a.pickerButtons(data, r.args)
+	}
+	if err == nil && action == actionExclude {
+		r.buttons, err = a.pickerButtons(argKind(data), r.args) // stay to exclude more
 	}
 	return r, err
 }

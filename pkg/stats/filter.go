@@ -19,9 +19,14 @@ type Filter struct {
 	Mode     string
 	Text     string
 	Caption  bool
+
+	NotUserIDs   []int64
+	NotUsernames []string
+	NotChannels  []string
 }
 
 // ParseFilter parses space-separated filters, such as "@user 7d channel:xqc page:2".
+// Users and channels are excluded with a minus, such as "-@user -channel:xqc".
 // Dates are in now's time zone. The returned page is 1-based.
 func ParseFilter(args string, now time.Time) (Filter, int, error) {
 	var f Filter
@@ -43,6 +48,8 @@ func ParseFilter(args string, now time.Time) (Filter, int, error) {
 			page = n
 		case key == "channel" && value != "":
 			f.Channel = strings.TrimPrefix(value, "@")
+		case key == "-channel" && strings.TrimPrefix(value, "@") != "":
+			f.NotChannels = append(f.NotChannels, strings.TrimPrefix(value, "@"))
 		case key == "text" && value != "":
 			f.Text = value
 		case arg == ModeFuzzy || arg == ModeExact || arg == ModeExactCI:
@@ -55,9 +62,15 @@ func ParseFilter(args string, now time.Time) (Filter, int, error) {
 			f.Since, f.Until = today.AddDate(0, 0, -1), today
 		case len(arg) > 1 && arg[0] == '@':
 			f.Username = arg[1:]
+		case len(arg) > 2 && strings.HasPrefix(arg, "-@"):
+			f.NotUsernames = append(f.NotUsernames, arg[2:])
 		default:
-			if id, err := strconv.ParseInt(arg, 10, 64); err == nil {
-				f.UserID = id
+			if id, err := strconv.ParseInt(arg, 10, 64); err == nil && id != 0 {
+				if id > 0 {
+					f.UserID = id
+				} else {
+					f.NotUserIDs = append(f.NotUserIDs, -id)
+				}
 				continue
 			}
 			since, until, ok := parsePeriod(arg, now)
@@ -136,6 +149,15 @@ func (f Filter) where() (string, []interface{}) {
 	}
 	if f.Caption {
 		add("caption = ?", true)
+	}
+	for _, id := range f.NotUserIDs {
+		add("user_id != ?", id)
+	}
+	for _, name := range f.NotUsernames {
+		add("user_id NOT IN (SELECT id FROM users WHERE username = ? COLLATE NOCASE)", name)
+	}
+	for _, channel := range f.NotChannels {
+		add("channel != ?", channel)
 	}
 	return strings.Join(conds, " AND "), args
 }

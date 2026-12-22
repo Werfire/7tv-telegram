@@ -350,8 +350,47 @@ func TestAdminButtons(t *testing.T) {
 	press("📤 Sent")
 	expect("Nothing here yet.", "📤 Sent", "All", "Any mode")
 
-	// Typed filters can be combined with buttons, and messages don't affect each other.
 	first := msg
+
+	// Several users and channels can be excluded without leaving the list.
+	open("/stats 30d")
+	expect("Searches: 51 ", "📊 Stats", "30d", "Any mode")
+	press("🚫 Exclude users")
+	expect("Searches: 51 ", "Exclude none")
+	press("Bob <b>")
+	expect("Searches: 26 ")
+	press("@Ann")
+	expect("Searches: 0 ")
+	press("🚫 Bob <b>") // tapping it again brings the user back
+	expect("30d -@ann\n\nSearches: 25 ")
+	press("⬅️ Back")
+	press("🚫 Excluded users: 1")
+	press("Exclude none")
+	expect("Searches: 51 ", "📊 Stats", "30d", "Any mode")
+	press("🚫 Exclude channels")
+	press("xqc")
+	expect("30d -channel:xqc\n\nSearches: 26 ")
+	press("⬅️ Back")
+	press("👤 all")
+	press("@Ann") // excluding lists others even when a user is chosen
+	press("🚫 Exclude users")
+	press("⬅️ Back")
+	press("✖️ Clear filters")
+	expect("Searches: 51 ", "📊 Stats", "All", "Any mode")
+
+	// Typed exclusions that are not at the top can be removed too.
+	open("/searches -@nobody -channel:nothing page:2")
+	press("🚫 Excluded users: 1")
+	press("🚫 @nobody")
+	press("⬅️ Back")
+	press("🚫 Excluded channels: 1")
+	press("🚫 nothing")
+	press("⬅️ Back")
+	expect("<b>🔍 Searches</b>\n\n", "🔍 Searches", "All", "Any mode")
+	open("/stats")
+	msg = first
+
+	// Typed filters can be combined with buttons, and messages don't affect each other.
 	open("/searches 2026-01-01.. text:Q0")
 	expect("text:q0", "🔍 Searches", "Any mode")
 	press("Today")
@@ -367,7 +406,7 @@ func TestAdminButtons(t *testing.T) {
 	if edits := callback(5, "\fclear"); len(edits) != 0 {
 		t.Error("a stranger pressed a button")
 	}
-	for _, data := range []string{"\fview|x", "\fset|period x", "\fpick|x", "\ftoggle|x"} {
+	for _, data := range []string{"\fview|x", "\fset|period x", "\fpick|x", "\fexclude|today", "\fexclude|x", "\ftoggle|x"} {
 		if edits, answers := callback(testAdmin, data), api.take("answerCallbackQuery"); len(edits) != 0 || len(answers) != 1 || answers[0]["text"] == nil {
 			t.Errorf("%q gave edits %v and answers %v", data, edits, answers)
 		}

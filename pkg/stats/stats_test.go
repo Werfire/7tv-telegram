@@ -2,6 +2,7 @@ package stats
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -22,15 +23,17 @@ func TestParseFilter(t *testing.T) {
 		"2026-03-05..2026-03-07": {Since: day(5), Until: day(8)},
 		"2026-03-05..":           {Since: day(5)},
 		"..2026-03-07":           {Until: day(8)},
+		"-@Ann -@bob -5 -7 -channel:XQC -channel:@b": {NotUsernames: []string{"ann", "bob"},
+			NotUserIDs: []int64{5, 7}, NotChannels: []string{"xqc", "b"}},
 	} {
-		if got, page, err := ParseFilter(args, now); err != nil || got != want || page != 1 {
+		if got, page, err := ParseFilter(args, now); err != nil || !reflect.DeepEqual(got, want) || page != 1 {
 			t.Errorf("ParseFilter(%q) = %+v, %d, %v, want %+v", args, got, page, err, want)
 		}
 	}
 	if _, page, err := ParseFilter("page:3", now); err != nil || page != 3 {
 		t.Errorf("page:3 gave %d, %v", page, err)
 	}
-	for _, args := range []string{"nonsense", "page:0", "page:x", "channel:", "2026-13-01", "..", "@", "0d", "d", "ы"} {
+	for _, args := range []string{"nonsense", "page:0", "page:x", "channel:", "2026-13-01", "..", "@", "0d", "d", "ы", "0", "-", "-@", "-channel:", "-channel:@", "-today"} {
 		if _, _, err := ParseFilter(args, now); err == nil {
 			t.Errorf("ParseFilter(%q) should fail", args)
 		}
@@ -78,6 +81,7 @@ func TestStore(t *testing.T) {
 	for args, want := range map[string]int{
 		"": 3, "@ann": 2, "7000000000": 1, "today": 1, "yesterday": 1, "7d": 2, "2026-02-01..2026-02-28": 1,
 		"channel:xqc": 1, "exact": 1, "fuzzy": 2, "caption": 1, "text:пе": 2, "@ann today": 1, "@bob": 0,
+		"-@ANN": 1, "-7000000000": 2, "-@ann -7000000000": 0, "-channel:xqc": 2, "-channel:other": 3, "-@nobody": 3, "@ann -channel:xqc": 2,
 	} {
 		f, _, err := ParseFilter(args, now)
 		check(err)

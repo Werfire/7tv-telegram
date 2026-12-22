@@ -26,13 +26,13 @@ If you deploy another way, mount persistent storage at `/data`, e.g. `docker run
 
 ### Admin
 
-To record sent emotes, enable inline feedback: send `/setinlinefeedback` to [@BotFather](https://t.me/BotFather) and choose 100%.
+To record sent emotes, enable inline feedback: send `/setinlinefeedback` to [@BotFather](https://t.me/BotFather) and choose Enabled.
 
 To become an admin, send the value of `ADMIN_SECRET` to the bot in a private chat. The bot deletes that message and tells the other admins about you. There can be several admins, each with their own notification settings. To remove all of them, change `ADMIN_SECRET` and restart the bot.
 
 Admins can send these commands to the bot in a private chat:
 
-* `/stats`, `/searches`, `/sent` - totals and lists, with filters by user, date and search parameters, e.g. `/searches @someone 7d channel:xqc`. Filters can also be changed with the buttons under the reply
+* `/stats`, `/searches`, `/sent` - totals and lists, with filters by user, date and search parameters, e.g. `/searches @someone 7d channel:xqc`. A minus excludes users and channels, e.g. `/stats -@someone -channel:xqc`. Filters can also be changed with the buttons under the reply
 * `/users` - everyone who used the bot
 * `/settings` - buttons to toggle notifications, same as `/notify_searches`, `/notify_sent` and `/notify_new_users`
 * `/logout` - stop being an admin
