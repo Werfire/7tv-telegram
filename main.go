@@ -16,17 +16,16 @@ import (
 const minSecretLength = 16
 
 func main() {
-	b, err := tb.NewBot(tb.Settings{
-		Token: os.Getenv("TOKEN"),
-		Poller: &tb.Webhook{
-			Listen: os.Getenv("LISTEN_ADDR"),
+	publicURL := os.Getenv("PUBLIC_URL")
+	srv := &server{
+		listen: os.Getenv("LISTEN_ADDR"),
+		hook: &tb.Webhook{
 			// Telegram keeps the previous list unless one is given.
 			AllowedUpdates: []string{"message", "inline_query", "chosen_inline_result", "callback_query"},
-			Endpoint: &tb.WebhookEndpoint{
-				PublicURL: os.Getenv("PUBLIC_URL"),
-			},
+			Endpoint:       &tb.WebhookEndpoint{PublicURL: publicURL},
 		},
-	})
+	}
+	b, err := tb.NewBot(tb.Settings{Token: os.Getenv("TOKEN"), Poller: srv})
 
 	if err != nil {
 		log.Fatal(err)
@@ -43,7 +42,8 @@ func main() {
 	defer store.Close()
 
 	sc := registerShortcuts(b, store, seventv.ChannelExists)
-	g := registerGuide(b, store, sc)
+	g := registerGuide(b, store, sc, publicURL)
+	srv.guide = g
 
 	var t *tracker
 	if secret := strings.TrimSpace(os.Getenv("ADMIN_SECRET")); secret != "" {
@@ -86,8 +86,15 @@ func registerInline(b *tb.Bot, store *stats.Store, t *tracker, g *guide) {
 		sq := parseQuery(q.Text).expand(store, int64(q.From.ID))
 		showNames, maxResults, countSet := sq.showNames, sq.maxResults, sq.countSet
 
-		// Global search requires a non-empty query.
+		// Global search requires a non-empty query. Without an answer, Telegram
+		// would keep showing filters and results of the previous query.
 		if sq.text == "" && sq.channel == "" {
+			hint := unfinishedLabel(store, int64(q.From.ID), q.Text, sq)
+			if err := g.withLine(hint, func(button *resultsButton) error {
+				return answer(b, q, &tb.QueryResponse{Results: tb.Results{}}, button)
+			}); err != nil {
+				log.Println(err)
+			}
 			return
 		}
 
@@ -100,13 +107,9 @@ func registerInline(b *tb.Bot, store *stats.Store, t *tracker, g *guide) {
 		emotes, loaded, err := getEmotes(sq, page)
 
 		respond := func(resp *tb.QueryResponse) {
-			button := filterButton(sq, loaded)
-			answerErr := answer(b, q, resp, button)
-			if answerErr != nil && button != nil {
-				log.Println("could not answer with filters, trying without them:", answerErr)
-				answerErr = answer(b, q, resp, nil)
-			}
-			if answerErr != nil {
+			if answerErr := g.withLine(sq.label(loaded), func(button *resultsButton) error {
+				return answer(b, q, resp, button)
+			}); answerErr != nil {
 				log.Println(answerErr)
 			}
 		}
@@ -220,22 +223,27 @@ func registerInline(b *tb.Bot, store *stats.Store, t *tracker, g *guide) {
 	})
 }
 
-// resultsButton is shown above inline results and opens the chat with the bot.
-type resultsButton struct {
-	Text  string `json:"text"`
-	Start string `json:"start_parameter"` // of /start
-}
-
-// filterButton returns a button that shows filters of the search, or nil if there are none.
-func filterButton(sq searchQuery, loaded int) *resultsButton {
-	label := sq.label(loaded)
-	if label == "" {
-		return nil
+// unfinishedLabel tells what to type next, when there is nothing to search for yet.
+func unfinishedLabel(store *stats.Store, userID int64, raw string, sq searchQuery) string {
+	hint := "type a name"
+	if strings.HasSuffix(strings.TrimSpace(raw), "@") {
+		hint = "type a channel"
+		all, err := store.Shortcuts(userID)
+		if err != nil {
+			log.Println("could not read shortcuts:", err)
+		}
+		if len(all) > 0 {
+			names := make([]string, len(all))
+			for i, sc := range all {
+				names[i] = "@" + sc.Name
+			}
+			hint = strings.Join(names, " ")
+		}
 	}
-	if sq.channels != "" {
-		return &resultsButton{Text: label, Start: shortcutsStart}
+	if label := sq.label(0); label != "" {
+		hint = label + " · " + hint
 	}
-	return &resultsButton{Text: label, Start: guideStart}
+	return truncate(hint, 64)
 }
 
 // answer is like b.Answer, but forbids Telegram to cache the results, so that every

@@ -4,6 +4,9 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,7 +16,7 @@ import (
 
 func TestGuide(t *testing.T) {
 	b, api, store := newTestBot(t)
-	g := registerGuide(b, store, registerShortcuts(b, store, nil))
+	g := registerGuide(b, store, registerShortcuts(b, store, nil), "https://x/")
 	registerInline(b, store, newTracker(store, func(int64, string) {}), g)
 
 	command := func(id int, text string) {
@@ -58,12 +61,16 @@ func TestGuide(t *testing.T) {
 		if len(r) != 1 || button == nil {
 			t.Fatalf("query %q got %v, %v", text, r, button)
 		}
+		if fmt.Sprint(button) != "map[text:Open the full guide web_app:map[url:https://x/guide]]" {
+			t.Errorf("bad line %v", button)
+		}
 		if res := r[0].(map[string]interface{}); res["mpeg4_file_id"] != fileID || res["type"] != "mpeg4_gif" {
 			t.Errorf("bad result %v", res)
 		}
 	}
 
-	// Each user can hide it, also with the button above the results, and bring it back.
+	// Each user can hide it, also with a link from the page, and bring it back.
+	show := map[string]string{"/hideguide": "/showguide", "/start " + guideHideStart: "/start " + guideShowStart}
 	for _, hide := range []string{"/hideguide", "/start " + guideHideStart} {
 		command(1, hide)
 		if r, button := query(1, ""); len(r) != 0 || button != nil {
@@ -72,7 +79,7 @@ func TestGuide(t *testing.T) {
 		if r, _ := query(2, ""); len(r) != 1 {
 			t.Errorf("%s has hidden it for another user", hide)
 		}
-		command(1, "/showguide")
+		command(1, show[hide])
 		if r, _ := query(1, ""); len(r) != 1 {
 			t.Error("not shown after /showguide")
 		}
@@ -102,6 +109,46 @@ func TestGuide(t *testing.T) {
 	b.ProcessUpdate(tb.Update{ChosenInlineResult: &tb.ChosenInlineResult{From: tb.User{ID: 1}, ResultID: guideResultID}})
 	if _, total, _ := store.List(stats.KindSent, stats.Filter{}, 1, 0); total != 0 {
 		t.Error("the guide was recorded as an emote")
+	}
+}
+
+func TestServer(t *testing.T) {
+	updates := make(chan tb.Update, 1)
+	s := &server{guide: &guide{b: &tb.Bot{Me: &tb.User{Username: "testbot"}}}}
+	srv := httptest.NewServer(s.handler(updates))
+	defer srv.Close()
+	get := func(path, bytes string) (int, http.Header, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if bytes != "" {
+			req.Header.Set("Range", "bytes="+bytes)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(body)
+	}
+
+	if _, err := http.Post(srv.URL+"/", "application/json", strings.NewReader(`{"update_id":5}`)); err != nil {
+		t.Fatal(err)
+	}
+	if u := <-updates; u.ID != 5 {
+		t.Errorf("got update %d", u.ID)
+	}
+	code, header, page := get("/guide", "")
+	video := regexp.MustCompile(`guide\.mp4\?v=\w+`).FindString(page)
+	if code != 200 || !strings.HasPrefix(header.Get("Content-Type"), "text/html") || video == "" ||
+		strings.Contains(page, "tg://") || strings.Count(page, "https://t.me/testbot?start=") != 4 {
+		t.Errorf("bad page %d, %v, %s", code, header, page)
+	}
+	if code, header, body := get("/"+video, "0-9"); code != 206 || header.Get("Content-Type") != "video/mp4" || body != string(guideVideo[:10]) {
+		t.Errorf("bad video %d, %v", code, header)
+	}
+	if code, _, _ := get("/", ""); code != 404 {
+		t.Errorf("got %d for an unknown page", code)
 	}
 }
 

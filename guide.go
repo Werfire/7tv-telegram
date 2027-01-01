@@ -25,9 +25,12 @@ const (
 	guideDuration = 43
 
 	guideResultID = "guide"
+	guideVideoTag = `<video src="tg://video?id=guide"></video>`
+
 	// Parameters of /start.
 	guideStart     = "guide"
 	guideHideStart = "hideguide"
+	guideShowStart = "showguide"
 )
 
 // userCommands are available to everyone.
@@ -43,17 +46,19 @@ type guide struct {
 	b     *tb.Bot
 	store *stats.Store
 	key   string // identifies the uploaded video
+	url   string // of the page with the guide
 
 	mu sync.Mutex // so that the video is uploaded once
 }
 
-// registerGuide adds commands that everyone can use in a private chat.
-func registerGuide(b *tb.Bot, store *stats.Store, sc *shortcuts) *guide {
+// registerGuide adds commands that everyone can use in a private chat. publicURL is where the bot is served.
+func registerGuide(b *tb.Bot, store *stats.Store, sc *shortcuts, publicURL string) *guide {
 	g := &guide{
 		b:     b,
 		store: store,
 		// File IDs only work for the bot that got them.
 		key: fmt.Sprintf("%d:%x", b.Me.ID, sha256.Sum256(guideVideo)),
+		url: strings.TrimRight(publicURL, "/") + guidePagePath,
 	}
 
 	handle := func(command string, run func(userID int64, args string)) {
@@ -66,10 +71,15 @@ func registerGuide(b *tb.Bot, store *stats.Store, sc *shortcuts) *guide {
 	hide := func(userID int64, _ string) {
 		g.setHidden(userID, true, "👌 The guide is hidden. Send /guide to read it here, or /showguide to bring it back.")
 	}
+	show := func(userID int64, _ string) {
+		g.setHidden(userID, false, fmt.Sprintf("👌 Type @%s in any chat to see the guide.", b.Me.Username))
+	}
 	handle("start", func(userID int64, args string) {
 		switch args {
 		case guideHideStart:
 			hide(userID, args)
+		case guideShowStart:
+			show(userID, args)
 		case shortcutsStart:
 			sc.open(userID)
 		default:
@@ -78,9 +88,7 @@ func registerGuide(b *tb.Bot, store *stats.Store, sc *shortcuts) *guide {
 	})
 	handle("guide", g.send)
 	handle("hideguide", hide)
-	handle("showguide", func(userID int64, _ string) {
-		g.setHidden(userID, false, fmt.Sprintf("👌 Type @%s in any chat to see the guide.", b.Me.Username))
-	})
+	handle("showguide", show)
 
 	if _, err := b.Raw("setMyCommands", map[string]interface{}{
 		"commands": userCommands,
@@ -112,6 +120,7 @@ func (g *guide) answer(q *tb.Query) {
 		log.Println("could not read the guide's file ID:", err)
 	}
 
+	line := ""
 	params := map[string]interface{}{
 		"inline_query_id": q.ID,
 		"results":         []interface{}{},
@@ -126,15 +135,44 @@ func (g *guide) answer(q *tb.Query) {
 			"title":         "How to search for emotes",
 			"caption":       fmt.Sprintf("How to send 7TV emotes with @%[1]s. Send /guide to @%[1]s for details.", g.b.Me.Username),
 		}}
-		// Shown above the results. It opens the chat with the bot, where /start hides the guide too.
-		params["button"] = map[string]interface{}{
-			"text":            "To hide this guide, send me /hideguide",
-			"start_parameter": guideHideStart,
-		}
+		line = "Open the full guide"
 	}
-	if _, err := g.b.Raw("answerInlineQuery", params); err != nil {
+	if err := g.withLine(line, func(button *resultsButton) error {
+		if button != nil {
+			params["button"] = button
+		}
+		_, err := g.b.Raw("answerInlineQuery", params)
+		return err
+	}); err != nil {
 		log.Println("could not answer with the guide:", err)
 	}
+}
+
+// resultsButton is a line above inline results. Telegram has no lines that don't open anything.
+type resultsButton struct {
+	Text   string  `json:"text"`
+	WebApp *webApp `json:"web_app,omitempty"`
+	Start  string  `json:"start_parameter,omitempty"` // opens the chat with the bot
+}
+
+type webApp struct {
+	URL string `json:"url"`
+}
+
+// withLine calls send with a button that shows the line and opens the guide, or nil if the line is empty.
+//
+// It has to open a page: Telegram for Android keeps showing the first button that opens
+// a chat until the user picks another bot, even if later answers have a different one or none.
+func (g *guide) withLine(line string, send func(*resultsButton) error) error {
+	if line == "" {
+		return send(nil)
+	}
+	err := send(&resultsButton{Text: line, WebApp: &webApp{URL: g.url}})
+	if err != nil {
+		log.Println("could not show a line with a page, trying one with a chat:", err)
+		err = send(&resultsButton{Text: line, Start: guideStart})
+	}
+	return err
 }
 
 // send sends the full guide.
@@ -223,7 +261,7 @@ func (g *guide) upload(chatID int64) (string, error) {
 func guideDocument(bot string) string {
 	return strings.ReplaceAll(`<h1>How to use @BOT</h1>
 <p>Find 7TV emotes and send them in any chat, without leaving it.</p>
-<video src="tg://video?id=guide"></video>
+`+guideVideoTag+`
 <h2>Start here</h2>
 <ol>
 <li>Type <code>@BOT</code> and a space in any chat.</li>
@@ -260,7 +298,7 @@ func guideDocument(bot string) string {
 <ul>
 <li>/hideguide hides it there.</li>
 <li>/showguide brings it back.</li>
-<li>/guide opens this page.</li>
+<li>/guide sends it to your chat with the bot.</li>
 </ul>`, "BOT", bot)
 }
 

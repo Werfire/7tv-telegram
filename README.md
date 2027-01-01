@@ -11,7 +11,7 @@ The line above the results shows which of these filters are on.
 
 Send `/shortcuts` to the bot to give channels your own short names, e.g. `@mel` for `@melharucos`, or to put up to 10 channels in one group, e.g. `@team`. The bot warns you if the name belongs to a real channel, because the shortcut is used instead of it.
 
-Typing only the bot's name shows [an animated guide](assets/guide/guide.mp4). Send `/hideguide` to the bot to hide it there and `/showguide` to bring it back. `/guide` sends the full guide.
+Typing only the bot's name shows [an animated guide](assets/guide/guide.mp4). Send `/hideguide` to the bot to hide it there and `/showguide` to bring it back. The line above it opens the full guide, which `/guide` also sends.
 
 ## Configuration
 
@@ -21,7 +21,7 @@ Environment variables:
 | --- | --- |
 | `TOKEN` | Bot token |
 | `LISTEN_ADDR` | Address for the webhook server, e.g. `:8080` |
-| `PUBLIC_URL` | Public HTTPS URL of the webhook |
+| `PUBLIC_URL` | Public HTTPS URL of the webhook. The guide is also served there, at `/guide`, so a reverse proxy must pass all paths to the bot |
 | `ADMIN_SECRET` | Optional. Random string of at least 16 characters, e.g. from `openssl rand -hex 16`. Anyone who sends it to the bot becomes an admin. Usage is recorded only if this is set. The guide also needs an admin, or somebody who sends `/guide`, to be uploaded to Telegram before it appears in inline mode |
 | `DB_PATH` | Optional. SQLite database with settings and stats, `stats.db` by default (`/data/stats.db` in Docker) |
 | `TZ` | Optional. Time zone for stats, e.g. `Europe/Berlin` |

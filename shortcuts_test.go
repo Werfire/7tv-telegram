@@ -216,7 +216,7 @@ func TestSearchWithShortcuts(t *testing.T) {
 	b, api, store := newTestBot(t)
 	store.AddAdmin(testAdmin, testSecret)
 	tr := newTracker(store, func(int64, string) {})
-	registerInline(b, store, tr, nil)
+	registerInline(b, store, tr, &guide{url: "https://x/guide"})
 	defer func(f func(string) ([]seventv.Emote, error)) { channelEmotes = f }(channelEmotes)
 	channelEmotes = func(name string) ([]seventv.Emote, error) {
 		if name == "gone" {
@@ -244,13 +244,16 @@ func TestSearchWithShortcuts(t *testing.T) {
 			names = append(names, strings.TrimPrefix(fmt.Sprint(r.(map[string]interface{})["gif_url"]), "http://x/"))
 		}
 		if b, ok := a[0]["button"].(map[string]interface{}); ok {
-			button = fmt.Sprint(b["start_parameter"], ": ", b["text"])
+			if b["start_parameter"] != nil || fmt.Sprint(b["web_app"]) != "map[url:https://x/guide]" {
+				t.Errorf("%q would stay on Android: %v", text, b)
+			}
+			button = fmt.Sprint(b["text"])
 		}
 		return names, a[0]["next_offset"].(string), button
 	}
 
 	names, _, button := query(1, `3 @Team *`, "")
-	if !reflect.DeepEqual(names, []string{"xqc0", "forsen0", "xqc1"}) || button != "shortcuts: max 3 · @Team (2 channels) · caption" {
+	if !reflect.DeepEqual(names, []string{"xqc0", "forsen0", "xqc1"}) || button != "max 3 · @Team (2 channels) · caption" {
 		t.Errorf("got %v, %q", names, button)
 	}
 	first, next, _ := query(1, "@team", "")
@@ -266,10 +269,10 @@ func TestSearchWithShortcuts(t *testing.T) {
 		seen[n] = true
 	}
 	for text, want := range map[string]string{
-		"@mel 'SHARED'":   "shortcuts: @mel → melharucos · exact, any case",
-		`@xqc "shared"`:   "guide: @xqc · exact name",
-		"@part shared":    "shortcuts: @part (1 of 2 channels)",
-		"5 @gone nothing": "guide: max 5 · @gone",
+		"@mel 'SHARED'":   "@mel → melharucos · exact, any case",
+		`@xqc "shared"`:   "@xqc · exact name",
+		"@part shared":    "@part (1 of 2 channels)",
+		"5 @gone nothing": "max 5 · @gone",
 	} {
 		names, _, button := query(1, text, "")
 		if button != want || len(names) != 1 {
@@ -277,14 +280,31 @@ func TestSearchWithShortcuts(t *testing.T) {
 		}
 	}
 	// Other users don't have them.
-	if names, _, button := query(2, "@mel", ""); names[0] != "mel0" || button != "guide: @mel" {
+	if names, _, button := query(2, "@mel", ""); names[0] != "mel0" || button != "@mel" {
 		t.Errorf("another user got %v, %q", names[0], button)
 	}
 
-	// Results still work if Telegram doesn't like the button.
+	// Unfinished queries are answered too, or Telegram would keep showing the previous filters.
+	for text, want := range map[string]string{
+		"5 ":   "max 5 · type a name",
+		"*":    "caption · type a name",
+		`""`:   "exact name · type a name",
+		"@":    "@mel @part @team",
+		"5 @":  "max 5 · @mel @part @team",
+		"5 @ ": "max 5 · @mel @part @team",
+	} {
+		if names, next, button := query(1, text, ""); len(names) != 0 || next != "" || button != want {
+			t.Errorf("%q got %v, %q, want %q", text, names, button, want)
+		}
+	}
+	if _, _, button := query(2, "@", ""); button != "type a channel" {
+		t.Errorf("got %q without shortcuts", button)
+	}
+
+	// Results still work if Telegram doesn't like the page.
 	api.fail = "answerInlineQuery"
 	b.ProcessUpdate(tb.Update{Query: &tb.Query{ID: "q", From: tb.User{ID: 1}, Text: "@mel"}})
-	if a := api.take("answerInlineQuery"); len(a) != 2 || a[0]["button"] == nil || a[1]["button"] != nil {
+	if a := api.take("answerInlineQuery"); len(a) != 2 || fmt.Sprint(a[1]["button"]) != "map[start_parameter:guide text:@mel → melharucos]" {
 		t.Errorf("bad retry %v", a)
 	}
 
