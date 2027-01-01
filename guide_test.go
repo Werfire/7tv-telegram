@@ -141,7 +141,7 @@ func TestServer(t *testing.T) {
 	code, header, page := get("/guide", "")
 	video := regexp.MustCompile(`guide\.mp4\?v=\w+`).FindString(page)
 	if code != 200 || !strings.HasPrefix(header.Get("Content-Type"), "text/html") || video == "" ||
-		strings.Contains(page, "tg://") || strings.Count(page, "https://t.me/testbot?start=") != 4 {
+		strings.Contains(page, "tg://") || strings.Contains(page, `src="http`) || strings.Count(page, "https://t.me/testbot?start=") != 4 {
 		t.Errorf("bad page %d, %v, %s", code, header, page)
 	}
 	if code, header, body := get("/"+video, "0-9"); code != 206 || header.Get("Content-Type") != "video/mp4" || body != string(guideVideo[:10]) {

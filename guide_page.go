@@ -48,26 +48,32 @@ const guidePageTemplate = `<!doctype html>
   th, td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
   @media (min-width: 760px) { video { width: 100%; margin: 16px 0; border-radius: 12px; } }
 </style>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+  // Talks to the Telegram app without its script from telegram.org: the page would be
+  // blank until that loads, which takes long where the site is slow or blocked.
+  // See https://core.telegram.org/api/web-events
+  const inApp = !!window.TelegramWebviewProxy || window.parent !== window;
+  const post = (eventType, eventData = {}) => {
+    if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(eventType, JSON.stringify(eventData));
+    else if (inApp) window.parent.postMessage(JSON.stringify({ eventType, eventData }), '*');
+  };
+  post('web_app_ready');
+  post('web_app_expand');
+  post('web_app_set_header_color', { color: '#0b0d12' });
+  post('web_app_set_background_color', { color: '#0b0d12' });
+</script>
 </head>
 <body>
 <main>
 BODY
 </main>
 <script>
-  const app = window.Telegram?.WebApp;
-  if (app?.initData) {
-    app.ready();
-    app.expand();
-    app.setHeaderColor?.('#0b0d12');
-    app.setBackgroundColor?.('#0b0d12');
-    document.addEventListener('click', (e) => {
-      const link = e.target.closest('a');
-      if (!link) return;
-      e.preventDefault();
-      app.openTelegramLink(link.href);
-    });
-  }
+  if (inApp) document.addEventListener('click', (e) => {
+    const link = e.target.closest('a');
+    if (!link) return;
+    e.preventDefault();
+    post('web_app_open_tg_link', { path_full: link.pathname + link.search });
+  });
 </script>
 </body>
 </html>
