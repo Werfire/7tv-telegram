@@ -1,0 +1,342 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Guide animation</title>
+<!--
+  The guide animation, drawn by renderAt(seconds).
+  Preview it with `node render.mjs preview`, and run `node render.mjs` to update guide.mp4.
+-->
+<style>
+  :root { --text: #f3f4f6; --dim: #868c97; --faint: #5b606b; --accent: #7db0ff; --mono: "Cascadia Mono", Consolas, monospace; --sans: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #000; overflow: hidden; }
+  #stage { position: relative; width: 960px; height: 600px; overflow: hidden; perspective: 1100px; background: #050608; color: var(--text); font-family: var(--sans); }
+  #stage > div { position: absolute; }
+  #world, .station, .results { position: absolute; transform-style: preserve-3d; left: 0; top: 0; width: 0; height: 0; }
+  #world { left: 480px !important; top: 300px !important; }
+  #surface { position: absolute; left: -4200px; top: -3000px; width: 8400px; height: 6000px;
+    background: radial-gradient(circle, #ffffff2b 1px, transparent 1.7px) 0 0 / 36px 36px; }
+  #light { position: absolute; width: 2600px; height: 2000px; margin: -1000px 0 0 -1300px; background: radial-gradient(closest-side, #2a3b6433, #1a233c1c 55%, transparent); }
+  .station > * { position: absolute; }
+  .no { left: -440px; top: -278px; font: 500 21px/24px var(--mono); color: var(--accent); letter-spacing: 1px; }
+  .title { left: -443px; top: -252px; font-weight: 600; font-size: 56px; line-height: 66px; letter-spacing: -1.4px; white-space: nowrap; }
+  .sub { left: -440px; top: -184px; font-weight: 400; font-size: 26px; line-height: 34px; color: var(--dim); white-space: nowrap; }
+  .query { left: -440px; top: 176px; width: 880px; height: 68px; white-space: pre; font: 400 42px/60px var(--mono); border-bottom: 1.5px solid #ffffff24; }
+  .query span { display: inline-block; }
+  .caret { width: 2.5px; height: 44px; margin-left: 3px; vertical-align: -9px; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
+  .emote { position: absolute; width: 0; height: 0; transform-style: preserve-3d; }
+  .emote canvas { position: absolute; transform: translate(-50%, -100%); border-radius: 9px; }
+  .emote b { position: absolute; top: 9px; width: 240px; margin-left: -120px; text-align: center; font-weight: 400; font-size: 20px; line-height: 26px; color: var(--dim); }
+  .callout { top: 96px; width: 1.5px; height: 84px; background: linear-gradient(#7db0ffcc, #7db0ff22); }
+  .callout b { position: absolute; bottom: 92px; left: 0; transform: translateX(-50%); font-weight: 500; font-size: 25px; line-height: 30px; color: var(--accent); white-space: nowrap; }
+  .member { left: 0; top: 0; }
+  .member b { position: absolute; transform: translate(-50%, -100%); font-weight: 500; font-size: 27px; line-height: 34px; color: var(--accent); white-space: nowrap; }
+  .member u { position: absolute; left: 0; top: 0; height: 1.5px; transform-origin: left; background: linear-gradient(90deg, #7db0ff22, #7db0ffcc); }
+  .message { left: 62px; top: -116px; width: 372px; height: 276px; border-radius: 22px 22px 6px 22px; background: linear-gradient(150deg, #1d2534, #141a26); box-shadow: 0 40px 90px #000c; }
+  .message .emote { left: 186px; top: 206px; }
+  .message i { position: absolute; left: 24px; bottom: 15px; font-style: normal; font-weight: 500; font-size: 34px; line-height: 44px; }
+  .message u { position: absolute; right: 20px; bottom: 15px; text-decoration: none; font-size: 18px; color: var(--dim); }
+  #focus { inset: 0; backdrop-filter: blur(3.5px); mask-image: radial-gradient(78% 78% at 50% 50%, transparent 78%, #000 100%); }
+  #vignette { inset: 0; background: radial-gradient(75% 80% at 50% 48%, transparent 55%, #000000b8 100%); }
+  .hero { inset: 0; text-align: center; background: radial-gradient(62% 46% at 50% 50%, #050608f2 30%, #05060899 62%, transparent 100%); }
+  #outro { background: radial-gradient(50% 36% at 50% 50%, #050608f5 35%, #050608b0 66%, transparent 100%); }
+  .hero h1 { position: absolute; left: 0; right: 0; top: 214px; font-weight: 600; font-size: 82px; line-height: 92px; letter-spacing: -2.6px; }
+  .hero p { position: absolute; left: 0; right: 0; top: 316px; font-size: 31px; line-height: 44px; color: #a9aeb8; }
+  .hero code { font: 400 30px var(--mono); color: var(--accent); }
+  #grain { inset: 0; opacity: .035; mix-blend-mode: screen; }
+</style>
+<div id="stage">
+  <div id="world"><div id="surface"></div><div id="light"></div></div>
+  <div id="focus"></div>
+  <div id="vignette"></div>
+  <div class="hero" id="intro"><h1>Emotes in any chat</h1><p>Type <code>@s7ntvbot</code> and search</p></div>
+  <div class="hero" id="outro"><h1>Your turn</h1><p>Full guide: send <code>/guide</code> to <code>@s7ntvbot</code></p></div>
+  <canvas id="grain" width="960" height="600" style="position:absolute"></canvas>
+</div>
+<script type="module">
+const $ = (tag, className, parent, text) => {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text) e.textContent = text;
+  parent?.append(e);
+  return e;
+};
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const inOut = (x) => { x = clamp(x); return x * x * x * (x * (x * 6 - 15) + 10); };
+const out = (x) => 1 - (1 - clamp(x)) ** 4;
+const world = document.getElementById('world');
+
+/* ---------- Emotes ---------- */
+const files = new Map();
+async function load(file) {
+  const decoder = new ImageDecoder({ type: 'image/webp', data: await (await fetch(`emotes/${file}.webp`)).arrayBuffer() });
+  await decoder.tracks.ready;
+  await decoder.completed;
+  const frames = [];
+  let end = 0;
+  for (let i = 0; i < decoder.tracks.selectedTrack.frameCount; i++) {
+    const { image } = await decoder.decode({ frameIndex: i });
+    end += (image.duration || 100000) / 1e6;
+    frames.push({ end, bitmap: await createImageBitmap(image) });
+    image.close();
+  }
+  return { frames, length: end };
+}
+const drawn = []; // all emotes on the screen
+function addEmote(parent, [file, name], height, offset = 0) {
+  const e = $('div', 'emote', parent), canvas = $('canvas', '', e);
+  if (name) $('b', '', e, name);
+  if (!files.has(file)) files.set(file, load(file));
+  files.get(file).then(({ frames: [{ bitmap }] }) => {
+    const width = Math.min(height * 1.35, height * bitmap.width / bitmap.height), h = width * bitmap.height / bitmap.width;
+    Object.assign(canvas, { width: bitmap.width, height: bitmap.height });
+    Object.assign(canvas.style, { width: `${width}px`, height: `${h}px` });
+  });
+  drawn.push({ e, file, context: canvas.getContext('2d'), offset, last: null });
+  return e;
+}
+function drawEmotes(t) {
+  for (const d of drawn) {
+    const { frames, length } = loaded.get(d.file), time = (t + d.offset) % length;
+    const { bitmap } = frames.find((f) => time < f.end) ?? frames.at(-1);
+    if (d.last === bitmap) continue;
+    d.context.clearRect(0, 0, bitmap.width, bitmap.height);
+    d.context.drawImage(bitmap, 0, 0);
+    d.last = bitmap;
+  }
+}
+
+/* ---------- Content ---------- */
+const measure = document.createElement('canvas').getContext('2d');
+measure.font = '400 42px "Cascadia Mono", Consolas, monospace';
+const CHAR = measure.measureText('m').width, HANDLE = '@s7ntvbot ';
+const charX = (i) => -440 + CHAR * (HANDLE.length + i); // where a character of the query starts
+const same = (...names) => names.map((n) => [n, n]);
+
+// Shots are [seconds, from, to], where the camera drifts slowly between two poses:
+// [x, y, z, rotateX, rotateY, rotateZ], with x and y relative to the station.
+// keep: results that stay after the search is refined, at the time of `refine`.
+const stations = [
+  { at: [0, 0], title: 'Search by name', sub: 'Tap an emote to send it', query: [['peepo', 1]], type: .5,
+    emotes: same('peepoHey', 'peepoGiggles', 'peepoPopcorn', 'peepoShy', 'peepoTalk', 'peepoHappier', 'PeepoFirework', 'peepoCheer', 'peepoSnow', 'peepoDetective'),
+    shots: [[1.0, [-150, 190, 480, 6, 34, -3], [-90, 185, 520, 5, 26, -2]], [2.3, [0, -8, -95, 24, -9, 2], [0, -4, -50, 15, -4, 1]]] },
+  { at: [1500, 260], title: 'Search in a channel', sub: 'By the names that channel gave them', query: [['@melharucos', 1], [' cat']], type: .9,
+    emotes: same('catJAM', 'catKISS', 'catLick', 'catPunch', 'catSleep', 'popCat', 'HappyCat', 'monkaCat'), perRow: 4,
+    shots: [[1.3, [-60, 205, 420, 0, 0, -15], [0, 205, 470, 0, 0, -10]], [2.3, [-50, -28, -230, 4, 36, 0], [-30, -22, -140, 3, 25, 0]]] },
+  { at: [1350, 1420], title: 'Limit the results', sub: 'Start with a number', query: [['3', 1], [' pepe']], type: .4, stand: true,
+    emotes: same('pepeJAM', 'PepeLaugh', 'pepeGun', 'pepeCool', 'pepeJesus'), keep: [0, 2, 4], refine: 1.5,
+    shots: [[3.3, [10, -20, -110, 52, 0, 13], [0, -14, -40, 42, 0, -5]]] },
+  { at: [-150, 1250], title: 'Exact name', sub: 'Double quotes: case matters', query: [['"', 1], ['Pepe'], ['"', 1]], type: .5,
+    emotes: [['pepe1', 'pepe'], ['pepe2', 'pepe'], ['pepe3', 'Pepe'], ['pepe4', 'PEPE'], ['PepeLaugh', 'PepeLaugh']], keep: [2], refine: 1.6,
+    shots: [[1.0, [-130, 200, 560, -14, -30, 4], [-110, 200, 590, -10, -22, 3]], [2.3, [-60, 0, -40, -6, -30, -1], [-10, 0, -10, -4, -17, 0]]] },
+  { at: [-1700, 1330], title: 'Exact name, any case', sub: 'Single quotes: case doesn’t matter', query: [["'", 1], ['pepe'], ["'", 1]], type: .5,
+    emotes: [['pepe1', 'pepe'], ['pepeJAM', 'pepeJAM'], ['pepe3', 'Pepe'], ['pepeWow', 'pepeWow'], ['pepe4', 'PEPE']], keep: [0, 2, 4], refine: 1.3,
+    shots: [[3.2, [20, -10, -190, 14, 10, 17], [0, 0, -60, 5, 4, 3]]] },
+  { at: [-1620, 60], title: 'Add a caption', sub: 'Put * before the name', query: [['*', 1], ['catJAM']], type: .45,
+    emotes: same('catJAM'), message: ['catJAM'],
+    shots: [[1.1, [charX(1) + 60, 200, 620, 30, 0, 7], [charX(1) + 40, 200, 680, 24, 0, 4]], [2.3, [-10, -14, -150, -27, 14, -2], [-4, -12, -95, -15, 7, -1]]] },
+  { at: [-1350, -1130], title: 'Any language', sub: 'Names can be in any alphabet', query: [['привет', 1]], type: .5,
+    emotes: [['privet1', 'привет'], ['privet2', 'привет']], big: 1.55,
+    shots: [[3.0, [0, 0, -260, 0, 0, 0], [0, 0, -45, 0, 0, 0]]] },
+  { at: [350, -1180], title: 'All together', sub: 'In this order', query: [['67', 1], [' '], ['@melharucos', 1], [' '], ['*', 1], ['"melHi"', 1]], type: .7,
+    emotes: same('melHi'), big: 1.15, callouts: [[1, 'limit'], [8.5, 'channel'], [15.5, 'caption'], [21, 'exact name']],
+    shots: [[.95, [charX(1), 165, 560, 10, -36, 0], [charX(2), 165, 580, 9, -30, 0]], [.9, [charX(8), 160, 480, 16, -12, 2], [charX(9), 160, 500, 15, -4, 1]],
+      [.8, [charX(15.5), 155, 600, 20, 14, 0], [charX(15.7), 155, 620, 19, 18, 0]], [.95, [charX(19.5), 155, 520, 12, 30, -2], [charX(20), 155, 540, 10, 34, -2]],
+      [2.4, [0, 0, -130, 20, 14, -3], [0, 0, -40, 9, 5, -1]]] },
+  { at: [1900, -1060], title: 'Your own shortcuts', sub: 'Send /shortcuts to @s7ntvbot', query: [['@mel', 1], [' melHi']], type: .5,
+    emotes: same('melHi'), big: 1.25, shift: 110, callouts: [[2, 'melharucos']], appear: 1.15,
+    shots: [[1.2, [charX(3), 130, 560, -6, 24, 9], [charX(3), 125, 600, -4, 16, 6]], [2.2, [-10, -10, -150, -16, -24, 2], [0, -4, -60, -8, -13, 1]]] },
+  { at: [3150, 240], title: 'Channel groups', sub: 'One name for several channels', query: [['@team', 1], [' pepe']], type: .5,
+    emotes: same('pepeJAM', 'pepeWow', 'pepeD'), group: ['xqc', 'lirik', 'shroud'], appear: 2.3,
+    shots: [[1.9, [charX(3.5), 128, 470, 27, 0, -11], [charX(3.5), 126, 520, 20, 0, -5]], [2.8, [-15, -22, -240, 10, 30, 3], [-8, -12, -110, 5, 15, 1]]] },
+];
+const INTRO = 2.5, OUTRO = 2.9, MOVE = .66;
+
+/* ---------- Building the screen ---------- */
+// The wall of emotes behind the intro.
+const wall = $('div', 'station', world), WALL = [0, -2700];
+const popular = ['catJAM', 'peepoHey', 'NODDERS', 'ratJAM', 'PepeLaugh', 'popCat', 'blobDance', 'pepeJAM', 'monkaSTEER', 'FrogDance', 'peepoGiggles', 'pugPls', 'Prayge', 'floppaJAM', 'PepoDance', 'NOPERS', 'catKISS', 'Wokege', 'pepeD', 'peepoPopcorn', 'sadJAM', 'melHi', 'pepeJesus'];
+for (let row = 0; row < 7; row++) for (let col = 0; col < 11; col++) {
+  const e = addEmote(wall, [popular[(row * 8 + col * 5) % popular.length]], 112, row + col * .37);
+  e.style.transform = `translate3d(${(col - 5) * 178 + (row % 2) * 89}px,${(row - 3) * 158 + 56}px,0)`;
+}
+wall.style.transform = `translate3d(${WALL[0]}px,${WALL[1]}px,0)`;
+
+const shots = [{ at: 0, len: INTRO, from: [WALL[0] - 120, WALL[1] + 30, 60, 46, 0, -24], to: [WALL[0] + 40, WALL[1], 130, 38, 0, -17] }];
+let time = INTRO;
+stations.forEach((s, n) => {
+  s.start = time;
+  for (const [len, from, to] of s.shots) {
+    const place = ([x, y, ...rest]) => [x + s.at[0], y + s.at[1], ...rest];
+    shots.push({ at: time, len, from: place(from), to: place(to) });
+    time += len;
+  }
+  s.end = time;
+  s.e = $('div', 'station', world);
+  s.e.style.transform = `translate3d(${s.at[0]}px,${s.at[1]}px,0)`;
+  $('div', 'no', s.e, String(n + 1).padStart(2, '0')).style.marginTop = s.stand ? '-110px' : '';
+  s.titleEl = $('div', 'title', s.e, s.title);
+  s.raise = s.stand ? -110 : 0; // standing emotes would cover the title
+  s.subEl = $('div', 'sub', s.e, s.sub);
+  s.results = $('div', 'results', s.e);
+  const perRow = s.perRow ?? 5, rows = Math.ceil(s.emotes.length / perRow), size = (s.big ?? 1) * (rows > 1 ? 103 : 140);
+  s.items = s.emotes.map((em, i) => {
+    const row = Math.floor(i / perRow), count = Math.min(perRow, s.emotes.length - row * perRow);
+    const gap = s.message ? 0 : Math.min(290, 860 / count);
+    return { e: addEmote(s.results, em, size, i * .31), x: s.message ? -250 : (s.shift ?? 0) + (i % perRow - (count - 1) / 2) * gap, y: rows > 1 ? -18 + row * 142 : s.callouts ? 2 : 84 };
+  });
+  s.queryEl = $('div', 'query', s.e);
+  s.handle = $('span', '', s.queryEl, HANDLE);
+  s.handle.style.color = 'var(--faint)';
+  s.tokens = s.query.map(([text, hot]) => ({ text, hot, e: $('span', '', s.queryEl) }));
+  s.caret = $('span', 'caret', s.queryEl);
+  s.calls = (s.callouts ?? []).map(([x, label], i) => {
+    const e = $('div', 'callout', s.e);
+    e.style.left = `${charX(x)}px`;
+    $('b', '', e, label);
+    return e;
+  });
+  s.members = (s.group ?? []).map((name) => {
+    const e = $('div', 'member', s.e);
+    return { line: $('u', '', e), label: $('b', '', e, name) };
+  });
+  if (s.message) {
+    s.bubble = $('div', 'message', s.e);
+    addEmote(s.bubble, s.message, 178);
+    $('i', '', s.bubble, s.message[0]);
+    $('u', '', s.bubble, '12:07 ✓✓');
+  }
+});
+const DURATION = time + OUTRO;
+shots.push({ at: time, len: OUTRO, from: [-130, 120, -2900, 38, 0, -12], to: [-130, 150, -3500, 26, 0, 6] });
+
+const loaded = new Map();
+for (const [file, promise] of files) loaded.set(file, await promise);
+
+const grain = document.getElementById('grain').getContext('2d'), noise = grain.createImageData(960, 600);
+let seed = 1;
+for (let i = 0; i < noise.data.length; i += 4) {
+  seed = (seed * 16807) % 2147483647;
+  noise.data.fill(seed % 256, i, i + 3);
+  noise.data[i + 3] = 255;
+}
+grain.putImageData(noise, 0, 0);
+
+/* ---------- Animation ---------- */
+function cameraAt(t) {
+  const i = shots.findLastIndex((s) => t >= s.at), pose = (s, time) => {
+    const k = clamp((time - s.at) / s.len), eased = 1 - (1 - k) ** 1.7;
+    return s.from.map((v, j) => lerp(v, s.to[j], eased));
+  };
+  // A fast move is made around the cut between two shots, half of it in each.
+  const fly = (a, b, cut) => {
+    const k = inOut((t - cut + MOVE / 2) / MOVE), from = pose(a, t), to = pose(b, t);
+    const distance = Math.hypot(a.to[0] - b.from[0], a.to[1] - b.from[1]);
+    return from.map((v, j) => lerp(v, to[j], k) - (j === 2 ? Math.sin(Math.PI * k) * Math.min(620, distance * .36) : 0));
+  };
+  const s = shots[i], next = shots[i + 1];
+  if (next && t > next.at - MOVE / 2) return fly(s, next, next.at);
+  if (i > 0 && t < s.at + MOVE / 2) return fly(shots[i - 1], s, s.at);
+  return pose(s, t);
+}
+
+function renderAt(t) {
+  t = ((t % DURATION) + DURATION) % DURATION;
+  const [x, y, z, rx, ry, rz] = cameraAt(t);
+  world.style.transform = `translateZ(${z}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg) translate3d(${-x}px,${-y}px,0)`;
+  document.getElementById('light').style.transform = `translate(${x}px,${y}px)`;
+  drawEmotes(t);
+
+  const ending = inOut((t - time + .1) / .7);
+  document.getElementById('intro').style.opacity = 1 - inOut((t - INTRO + .55) / .4);
+  document.getElementById('outro').style.opacity = ending * (1 - inOut((t - DURATION + .25) / .25));
+  wall.style.display = t < INTRO + .6 ? '' : 'none';
+  wall.style.opacity = .8;
+
+  for (const s of stations) {
+    const local = t - s.start + MOVE / 2; // starts with the move to the station
+    s.e.style.display = local > 0 ? '' : 'none';
+    if (local <= 0) continue;
+    const past = inOut((t - s.end) / .5);
+    s.e.style.opacity = 1 - past * lerp(.72, .05, ending);
+
+    for (const [e, delay] of [[s.titleEl, .1], [s.subEl, .2]]) {
+      const k = out((local - delay) / .6);
+      e.style.opacity = k;
+      e.style.transform = `translate3d(0,${s.raise + (1 - k) * 26}px,0)`;
+    }
+
+    const length = s.query.reduce((sum, [text]) => sum + text.length, 0), typing = clamp((local - .45) / s.type);
+    let left = Math.round(typing * length), index = 0;
+    for (const { text, hot, e } of s.tokens) {
+      e.textContent = text.slice(0, left);
+      left = Math.max(0, left - text.length);
+      // With callouts, each part lights up when the camera gets to it.
+      const order = s.callouts ? s.tokens.filter((o) => o.hot).findIndex((o) => o.e === e) : 0;
+      const lit = !hot ? 0 : s.callouts ? out((t - s.start - order * .88 + .1) / .4) : out((local - .5) / .5);
+      e.style.color = lit ? `color-mix(in srgb, var(--accent) ${lit * 100}%, var(--text))` : 'var(--text)';
+      e.style.textShadow = lit ? `0 0 ${26 * lit}px #7db0ff${Math.round(lit * 130).toString(16).padStart(2, '0')}` : '';
+      index++;
+    }
+    s.caret.style.opacity = past > 0 ? 0 : typing < 1 || (local % .9) < .5 ? 1 : 0;
+    s.calls.forEach((e, i) => {
+      const k = out((t - s.start - i * .88 + .05) / .45);
+      e.style.opacity = k;
+      e.style.transform = `translate3d(0,0,14px) scaleY(${k})`;
+      e.style.transformOrigin = 'bottom';
+    });
+
+    const appear = s.appear ?? (s.callouts ? s.end - s.start - 2.2 : .45 + s.type * .7);
+    const refine = s.refine ? inOut((local - s.refine - .3) / .5) : 0;
+    s.items.forEach((item, i) => {
+      const k = out((local - appear - i * .045) / .55), kept = s.keep?.indexOf(i);
+      let { x, y } = item, scale = lerp(.72, 1, k), alpha = k, lift = 0;
+      if (s.keep && kept >= 0) {
+        const n = s.keep.length;
+        x = lerp(x, (kept - (n - 1) / 2) * 270, refine);
+        y = lerp(y, 92, refine);
+        scale *= lerp(1, n === 1 ? 1.45 : s.stand ? 1.05 : 1.2, refine);
+        lift = 30 * refine;
+      } else if (s.keep) {
+        alpha *= 1 - refine;
+        scale *= 1 - .25 * refine;
+      }
+      // Standing emotes face the camera while the screen lies like a floor.
+      const stand = s.stand ? `rotateX(${-lerp(8, rx * .9, out((local - appear) / .9)) * (1 - ending)}deg)` : '';
+      item.e.style.display = alpha > 0 ? '' : 'none';
+      item.e.style.opacity = alpha;
+      item.e.style.transform = `translate3d(${x}px,${y + (1 - k) * 34}px,${lift + 1}px) ${stand} scale(${scale})`;
+    });
+    // Channels come out of the group's name, then each one goes above its emote.
+    s.members.forEach(({ line, label }, i) => {
+      const k = out((local - .95 - i * .1) / .5), move = inOut((local - 2 - i * .05) / .6), side = i - 1;
+      const x0 = charX(2.5) + side * 30, y0 = 180, x = lerp(charX(2.5) + side * 135, s.items[i].x, move), y = lerp(78 - (side ? 0 : 26), -72, move);
+      const length = Math.hypot(x - x0, y + 8 - y0) * k;
+      line.style.width = `${length}px`;
+      line.style.opacity = k * (1 - inOut((local - 1.95) / .35));
+      line.style.transform = `translate3d(${x0}px,${y0}px,6px) rotate(${Math.atan2(y + 8 - y0, x - x0)}rad)`;
+      label.style.opacity = k;
+      label.style.left = `${x}px`;
+      label.style.top = `${y}px`;
+    });
+    if (s.bubble) {
+      const k = out((local - 1.75) / .7);
+      s.bubble.style.opacity = k;
+      s.bubble.style.transform = `translate3d(${(1 - k) * -150}px,${(1 - k) * 50}px,${20 + 50 * k}px) scale(${lerp(.55, 1, k)})`;
+    }
+  }
+}
+
+// How fast the camera moves, to know where motion blur is needed.
+const speedAt = (t) => {
+  if (t + 1 / 30 >= DURATION) return 0;
+  const a = cameraAt(t), b = cameraAt(t + 1 / 30);
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) + Math.abs(a[2] - b[2]) * .5 + Math.hypot(a[3] - b[3], a[4] - b[4], a[5] - b[5]) * 6;
+};
+renderAt(0);
+Object.assign(window, { DURATION, renderAt, speedAt });
+if (!location.hash.includes('manual')) {
+  const start = performance.now();
+  (function loop() { renderAt((performance.now() - start) / 1000); requestAnimationFrame(loop); })();
+}
+</script>

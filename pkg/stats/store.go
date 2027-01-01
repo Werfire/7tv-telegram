@@ -71,6 +71,21 @@ CREATE TABLE IF NOT EXISTS admin_panels (
 	view       TEXT NOT NULL,
 	args       TEXT NOT NULL,
 	PRIMARY KEY (user_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS guide_hidden (
+	user_id INTEGER PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS shortcuts (
+	id       INTEGER PRIMARY KEY,
+	user_id  INTEGER NOT NULL,
+	name     TEXT NOT NULL, -- lowercased
+	channels TEXT NOT NULL, -- space-separated
+	shadows  INTEGER NOT NULL,
+	UNIQUE (user_id, name)
+);
+CREATE TABLE IF NOT EXISTS uploads (
+	key     TEXT PRIMARY KEY,
+	file_id TEXT NOT NULL
 );`
 
 // User is somebody who used the bot.

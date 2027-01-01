@@ -77,8 +77,8 @@ func (r reply) options() []interface{} {
 }
 
 // registerAdmin lets users become admins by sending the secret to the bot,
-// and adds commands and buttons that only admins can use.
-func registerAdmin(b *tb.Bot, store *stats.Store, secret string, notify notifier) error {
+// and adds commands and buttons that only admins can use. Other messages are passed to onText.
+func registerAdmin(b *tb.Bot, store *stats.Store, secret string, notify notifier, onLogin func(), onText func(*tb.Message)) error {
 	// Changing the secret removes everyone who used the old one.
 	if err := store.RevokeAdmins(secret); err != nil {
 		return err
@@ -96,9 +96,11 @@ func registerAdmin(b *tb.Bot, store *stats.Store, secret string, notify notifier
 	b.Handle(tb.OnText, func(m *tb.Message) {
 		if m.Sender == nil || !m.Private() ||
 			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(m.Text)), []byte(secret)) != 1 {
+			onText(m)
 			return
 		}
 		a.login(b, m, secret, notify)
+		onLogin()
 	})
 
 	// The webhook is public, so updates can be forged. That's why replies and edits always
@@ -162,7 +164,6 @@ func registerAdmin(b *tb.Bot, store *stats.Store, secret string, notify notifier
 		})
 	}
 
-	handle("start", a.help)
 	handle("help", a.help)
 	handle("users", a.users)
 	for _, v := range viewOptions {
@@ -227,7 +228,8 @@ func setCommands(b *tb.Bot, userID int64, show bool) {
 	}
 	if show {
 		method = "setMyCommands"
-		params["commands"] = adminCommands
+		// These replace the commands that everyone has.
+		params["commands"] = append(append([]tb.Command{}, adminCommands...), userCommands...)
 	}
 	if _, err := b.Raw(method, params); err != nil {
 		log.Println("could not change admin commands:", err)

@@ -112,8 +112,11 @@ func (t *tracker) sent(r *tb.ChosenInlineResult) {
 		return
 	}
 	t.seen(r.From)
+	if r.ResultID == guideResultID {
+		return // not an emote
+	}
 
-	e := parseQuery(r.Query).event(stats.KindSent, r.Query)
+	e := parseQuery(r.Query).expand(t.store, int64(r.From.ID)).event(stats.KindSent, r.Query)
 	e.At, e.User = time.Now(), statsUser(r.From)
 	if i := strings.IndexByte(r.ResultID, ':'); i >= 0 {
 		id, err := strconv.ParseInt(r.ResultID[i+1:], 10, 64)

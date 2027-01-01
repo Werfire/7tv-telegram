@@ -33,6 +33,7 @@ type apiCall struct {
 
 // fakeTelegram records calls to the Bot API.
 type fakeTelegram struct {
+	fail  string // method that fails
 	mu    sync.Mutex
 	calls []apiCall
 	total int
@@ -40,13 +41,29 @@ type fakeTelegram struct {
 
 func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c := apiCall{method: path.Base(r.URL.Path)}
-	json.NewDecoder(r.Body).Decode(&c.params)
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		r.ParseMultipartForm(10 << 20)
+		c.params = make(map[string]interface{})
+		for k, v := range r.MultipartForm.Value {
+			c.params[k] = v[0]
+		}
+		for k, v := range r.MultipartForm.File {
+			c.params[k] = v[0].Size
+		}
+	} else {
+		json.NewDecoder(r.Body).Decode(&c.params)
+	}
 	f.mu.Lock()
 	f.calls = append(f.calls, c)
 	f.total++
 	id := f.total
+	failed := c.method == f.fail
 	f.mu.Unlock()
-	fmt.Fprintf(w, `{"ok":true,"result":{"id":1,"username":"testbot","message_id":%d,"chat":{"id":1}}}`, id)
+	if failed {
+		fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"Bad Request: test"}`)
+		return
+	}
+	fmt.Fprintf(w, `{"ok":true,"result":{"id":1,"username":"testbot","message_id":%d,"chat":{"id":1},"animation":{"file_id":"file%d"}}}`, id, id)
 }
 
 // take returns and forgets calls of a method.
@@ -87,7 +104,7 @@ func newTestBot(t *testing.T) (*tb.Bot, *fakeTelegram, *stats.Store) {
 func newTestAdmin(t *testing.T) (*tb.Bot, *fakeTelegram, *stats.Store) {
 	t.Helper()
 	b, api, store := newTestBot(t)
-	if err := registerAdmin(b, store, testSecret, func(int64, string) {}); err != nil {
+	if err := registerAdmin(b, store, testSecret, func(int64, string) {}, func() {}, func(*tb.Message) {}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.AddAdmin(testAdmin, testSecret); err != nil {
@@ -99,8 +116,9 @@ func newTestAdmin(t *testing.T) (*tb.Bot, *fakeTelegram, *stats.Store) {
 func TestLogin(t *testing.T) {
 	b, api, store := newTestBot(t)
 	var got []string
+	logins := 0
 	notify := func(id int64, text string) { got = append(got, fmt.Sprint(id, " ", text)) }
-	if err := registerAdmin(b, store, testSecret, notify); err != nil {
+	if err := registerAdmin(b, store, testSecret, notify, func() { logins++ }, func(*tb.Message) {}); err != nil {
 		t.Fatal(err)
 	}
 	send := func(id int, chat tb.ChatType, text string) {
@@ -136,6 +154,10 @@ func TestLogin(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 
+	if logins != 3 {
+		t.Errorf("%d logins", logins)
+	}
+
 	// Each admin gets replies in their own chat and has their own settings.
 	send(2, tb.ChatPrivate, "/notify_sent")
 	if m := api.take("sendMessage"); len(m) != 1 || m[0]["chat_id"] != "2" {
@@ -154,9 +176,9 @@ func TestLogin(t *testing.T) {
 	}
 
 	// Admins survive a restart, but not a new secret.
-	registerAdmin(b, store, testSecret, notify)
+	registerAdmin(b, store, testSecret, notify, func() { logins++ }, func(*tb.Message) {})
 	expect(2)
-	registerAdmin(b, store, testSecret+"2", notify)
+	registerAdmin(b, store, testSecret+"2", notify, func() {}, func(*tb.Message) {})
 	expect()
 	if ids, _ := store.AdminsWith(settingSent); len(ids) != 0 {
 		t.Errorf("removed admins %v are still notified", ids)
@@ -172,7 +194,7 @@ func TestAdminCommands(t *testing.T) {
 	}
 	private := tb.Chat{ID: testAdmin, Type: tb.ChatPrivate}
 
-	commands := []string{"/start"}
+	var commands []string
 	for _, c := range adminCommands {
 		if c.Text != "logout" {
 			commands = append(commands, "/"+c.Text)
@@ -531,7 +553,7 @@ func TestTracker(t *testing.T) {
 
 func TestAnswerIsNotCached(t *testing.T) {
 	b, api, _ := newTestBot(t)
-	if err := answer(b, &tb.Query{ID: "q"}, &tb.QueryResponse{NextOffset: "50"}); err != nil {
+	if err := answer(b, &tb.Query{ID: "q"}, &tb.QueryResponse{NextOffset: "50"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := api.take("answerInlineQuery")[0]
